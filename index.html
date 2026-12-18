@@ -401,7 +401,7 @@ function vPro(){
   <div class="plan ${S.plan==='year'?'on':''}" data-p="year"><div><b>Yearly</b> <span class="badge">SAVE 58%</span><div class="mut">₹999 a year · ₹83 a month</div></div><b>₹999</b></div>
   <div class="plan ${S.plan==='month'?'on':''}" data-p="month"><div><b>Monthly</b><div class="mut">Cancel anytime</div></div><b>₹199</b></div>
   <button id="buy">Start 7-day free trial</button>
-  <p class="mut" style="text-align:center;margin-top:10px">Prototype: photo scan is free to try on the Today tab. The other Pro features and payments are not built yet, so tapping the button records your interest only.</p>`;
+  <p class="mut" style="text-align:center;margin-top:10px">Prototype: ${canScan?'photo scan is free to try on the Today tab. The other Pro features':'Pro features'} and payments are not built yet, so tapping the button records your interest only.</p>`;
   view.querySelectorAll('.plan').forEach(e=>e.onclick=()=>{S.plan=e.dataset.p;save();render()});
   $('#buy').onclick=()=>{S.proTaps++;save();toast("Noted. You'll be first to know when Pro launches. Nothing was charged.")};
 }
