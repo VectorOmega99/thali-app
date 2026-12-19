@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14532d">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.razorpay.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; base-uri 'none'; form-action 'none'">
 <title>Thali — calorie & protein tracker for Indian food</title>
 <style>
 :root{--g:#14532d;--g2:#1f7a43;--s:#f59e0b;--bg:#faf7f0;--card:#fff;--ink:#1c1917;--mut:#78716c;--line:#e7e2d6;--red:#dc2626}
@@ -59,6 +59,7 @@ label{font-size:13px;font-weight:600;display:block;margin:12px 0 5px}
 #toast.on{opacity:1}
 ul.ticks{list-style:none;padding:0;font-size:14px;line-height:2}
 ul.ticks li:before{content:"✓ ";color:var(--g2);font-weight:700}
+button.link{background:none;border:0;color:var(--mut);text-decoration:underline;font-size:13px;font-weight:400;min-height:44px;padding:10px 6px;width:auto;margin:0 auto;display:block}
 </style>
 </head>
 <body>
@@ -265,6 +266,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 // ---------- views ----------
 let tab='today',pending=null;
 function render(){
+  if(resetToken)return vReset();
   if(!S.profile){$('#nav').hidden=true;$('#streak').textContent='';return onboarding()}
   $('#nav').hidden=false;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
@@ -315,12 +317,15 @@ function vToday(){
   $('#add').onclick=()=>add(q.value);
   q.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();add(q.value)}};
   view.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{today().splice(+b.dataset.del,1);save();render()});
-  $('#scan').onclick=()=>{if(hasAccounts&&!account){toast('Create a free account to scan photos.');tab='me';return render()}$('#file').click()};
+  $('#scan').onclick=()=>{if(hasAccounts&&!account){toast('Create a free account to scan photos.');tab='me';return render()}if(account&&!account.verified){toast('Confirm your email to scan photos.');tab='me';return render()}$('#file').click()};
   $('#file').onchange=e=>{const f=e.target.files[0];if(f)scanPhoto(f)};
   if(scanned)showScan();else if(pending)showMiss();
 }
 // ---------- account (only when the server offers accounts) ----------
-let hasAccounts=false,account=null,syncTimer=0;
+const PRO_SCANS=30;
+let hasAccounts=false,account=null,syncTimer=0,payMode='',meSub='',emailPending='',resetToken='';
+// A password-reset link carries its token after the #, which browsers never send to a server. Take it out of the address bar at once.
+if(typeof location!=='undefined'&&location.hash.startsWith('#reset=')){resetToken=location.hash.slice(7);history.replaceState(null,'',location.pathname)}
 async function api(path,body){
   const r=await fetch('api/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({error:'Something went wrong. Try again.'}));
@@ -344,32 +349,106 @@ async function signedIn(user,quiet){
 }
 function accountCard(){
   if(!hasAccounts)return'';
+  if(account&&!account.verified)return`<div class="card"><h2>Confirm your email</h2><p class="mut">We sent a 6-digit code to <b>${esc(account.email)}</b>. Enter it to turn on photo scan and plans.</p>
+    <label for="code">Code from the email</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+    <br><br><button id="confirm">Confirm email</button><button class="link" id="resend">Send a new code</button><button class="link" id="logout">Log out</button></div>`;
   if(account){
     const until=new Date(account.renews*1000).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
     const plan=account.pro?`Pro · ${account.status==='trialing'?'free trial':account.status==='cancelled'?'cancelled':'active'} until ${until}`:'Free plan';
     return`<div class="card"><h2>Your account</h2><div class="row"><span>Signed in as</span><b>${esc(account.email)}</b></div>
     <div class="row" style="margin-top:6px"><span>Plan</span><b>${plan}</b></div>
     <div class="row" style="margin-top:6px"><span>Photo scans left today</span><b>${account.scans_left} of ${account.scan_limit}</b></div>
-    <br><button class="ghost" id="logout">Log out</button></div>`;
+    <br><div class="grid2"><button class="ghost" id="settings">Account settings</button><button class="ghost" id="logout">Log out</button></div></div>`;
   }
   return`<div class="card"><h2>Your account</h2><p class="mut">Sign up free to scan photos and keep your log on every device.</p>
   <label for="em">Email</label><input id="em" type="email" autocomplete="email">
-  <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" placeholder="At least 8 characters">
-  <div class="grid2" style="margin-top:14px"><button class="ghost" id="login">Log in</button><button id="signup">Sign up free</button></div></div>`;
+  <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" placeholder="At least 10 characters">
+  <div class="grid2" style="margin-top:14px"><button class="ghost" id="login">Log in</button><button id="signup">Sign up free</button></div>
+  <button class="link" id="forgot">Forgot password?</button></div>`;
 }
+// Runs an account request, takes the updated account from the reply, redraws and says what happened.
+const act=(path,body,msg,after)=>async()=>{
+  try{const j=await api(path,body());if(j.user)account=j.user;if(after)after(j);render();toast(msg)}catch(e){toast(e.message)}
+};
 function wireAccount(){
   const go=path=>async()=>{
-    try{const{user}=await api(path,{email:$('#em').value,password:$('#pw').value,name:''});await signedIn(user);toast(path==='signup'?'Account created. You can scan photos now.':'Welcome back.')}
+    try{const{user}=await api(path,{email:$('#em').value,password:$('#pw').value,name:''});await signedIn(user);toast(path==='signup'?'Account created. Check your email for a 6-digit code.':'Welcome back.')}
     catch(e){toast(e.message)}
   };
   if($('#login')){$('#login').onclick=go('login');$('#signup').onclick=go('signup')}
-  if($('#logout'))$('#logout').onclick=async()=>{try{await api('logout',{})}catch{}account=null;render();toast('Logged out. Your log stays on this device.')};
+  if($('#forgot'))$('#forgot').onclick=async()=>{
+    const email=$('#em').value.trim();
+    if(!email)return toast('Type your email above first.');
+    try{await api('password/forgot',{email});toast('If that email has an account, a reset link is on its way.')}catch(e){toast(e.message)}
+  };
+  if($('#confirm'))$('#confirm').onclick=act('verify',()=>({code:$('#code').value}),'Email confirmed. You can scan photos now.');
+  if($('#resend'))$('#resend').onclick=act('verify/send',()=>({}),'A new code is on its way.');
+  if($('#settings'))$('#settings').onclick=()=>{meSub='settings';render()};
+  if($('#logout'))$('#logout').onclick=async()=>{try{await api('logout',{})}catch{}account=null;meSub='';render();toast('Logged out. Your log stays on this device.')};
+}
+function vReset(){
+  $('#nav').hidden=true;
+  view.innerHTML=`<div class="card"><h2>Choose a new password</h2><p class="mut">This link works once. Every device will be logged out.</p>
+  <label for="np">New password</label><input id="np" type="password" autocomplete="new-password" placeholder="At least 10 characters">
+  <br><br><button id="setpw">Set new password</button><button class="link" id="skip">Cancel</button></div>`;
+  $('#setpw').onclick=async()=>{
+    try{await api('password/reset',{token:resetToken,password:$('#np').value});resetToken='';account=null;tab='me';render();toast('Password changed. Log in with the new one.')}
+    catch(e){toast(e.message)}
+  };
+  $('#skip').onclick=()=>{resetToken='';render()};
+}
+function vSettings(){
+  view.innerHTML=`<button class="link" id="back" style="margin:0">‹ Back</button>
+  <div class="card"><h2>Change password</h2><label for="cur">Current password</label><input id="cur" type="password" autocomplete="current-password">
+  <label for="np">New password</label><input id="np" type="password" autocomplete="new-password" placeholder="At least 10 characters">
+  <br><br><button class="ghost" id="chpw">Change password</button></div>
+  <div class="card"><h2>Change email</h2><p class="mut">Now: ${esc(account.email)}</p>${emailPending?`<p class="mut">We sent a 6-digit code to <b>${esc(emailPending)}</b>. Your email changes once you enter it.</p>
+    <label for="ecode">Code from the email</label><input id="ecode" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+    <br><br><button id="econf">Confirm new email</button><button class="link" id="ecancel">Use a different address</button>`
+   :`<label for="ne">New email</label><input id="ne" type="email" autocomplete="email">
+    <label for="epw">Your password</label><input id="epw" type="password" autocomplete="current-password">
+    <br><br><button class="ghost" id="chem">Send code to new email</button>`}</div>
+  <button class="link" id="close">Close account</button><div id="closebox"></div>`;
+  $('#back').onclick=()=>{meSub='';render()};
+  $('#chpw').onclick=act('password/change',()=>({current:$('#cur').value,password:$('#np').value}),'Password changed. Other devices were logged out.');
+  if($('#chem'))$('#chem').onclick=act('email/change',()=>({email:$('#ne').value,password:$('#epw').value}),'Code sent. Check the new inbox.',()=>{emailPending=$('#ne').value.trim()});
+  if($('#econf')){
+    $('#econf').onclick=act('email/confirm',()=>({code:$('#ecode').value}),'Email changed.',()=>{emailPending=''});
+    $('#ecancel').onclick=()=>{emailPending='';render()};
+  }
+  $('#close').onclick=()=>{
+    $('#closebox').innerHTML=`<div class="card"><h2>Delete your account?</h2><p class="mut">This deletes your account, food log and scan history for good. It cannot be undone, and time left on a paid plan is not refunded.</p>
+    <label for="dpw">Your password</label><input id="dpw" type="password" autocomplete="current-password">
+    <label for="dword">Type DELETE to confirm</label><input id="dword" autocomplete="off">
+    <br><br><button id="delacct" style="background:var(--red)">Delete my account</button></div>`;
+    $('#delacct').onclick=async()=>{
+      try{await api('account/delete',{password:$('#dpw').value,confirm:$('#dword').value.trim()})}catch(e){return toast(e.message)}
+      account=null;meSub='';localStorage.removeItem(KEY);S={profile:null,days:{},proTaps:0,plan:'year'};render();toast('Your account was deleted.');
+    };
+    $('#dpw').focus();
+  };
+}
+async function pay(){
+  try{
+    const o=await api('pay/order',{plan:'pro_'+S.plan});
+    const done=async r=>{try{account=(await api('pay/verify',r)).user;render();toast('Payment received. Pro is active.')}catch(e){toast(e.message)}};
+    if(o.mock){ // test server with no payment provider
+      if(confirm(`Pretend payment of ₹${o.amount/100}. This is a test server: no money is taken. Continue?`))await done({order_id:o.order_id,payment_id:'pay_mock_'+Date.now(),signature:'mock'});
+      return;
+    }
+    if(!window.Razorpay)await new Promise((ok,no)=>{
+      const sc=document.createElement('script');sc.src='https://checkout.razorpay.com/v1/checkout.js';
+      sc.onload=ok;sc.onerror=()=>no(new Error('Could not open the payment page. Check your connection.'));document.head.appendChild(sc);
+    });
+    new Razorpay({key:o.key_id,order_id:o.order_id,amount:o.amount,currency:o.currency,name:'Thali',description:o.label,prefill:{email:o.email},theme:{color:'#14532d'},
+      handler:r=>done({order_id:r.razorpay_order_id,payment_id:r.razorpay_payment_id,signature:r.razorpay_signature})}).open();
+  }catch(e){toast(e.message)}
 }
 // ---------- photo scan ----------
 let scanned=null,canScan=false; // the scan button only shows when a scan server answers (static hosting has none)
 if(typeof fetch==='function')fetch('api/health').then(r=>r.ok?r.json():null).then(async j=>{
   if(!j||!j.scan)return;
-  canScan=true;hasAccounts=!!j.accounts;
+  canScan=true;hasAccounts=!!j.accounts;payMode=j.payments||'';
   if(hasAccounts){try{const me=await api('me');if(me.user)await signedIn(me.user,true)}catch{}}
   if(S.profile&&tab==='today'&&(scanned||pending||$('#q')?.value)){if($('#scan'))$('#scan').hidden=false}else render();
 }).catch(()=>{});
@@ -449,24 +528,36 @@ function vProgress(){
   <p class="mut">${logged.length&&avgP<T.protein?`You average ${T.protein-avgP} g below your protein goal. Most Indian diets do — one extra katori of dal or dahi a day helps.`:logged.length?'You are hitting your protein goal on average. Keep going.':'Your weekly averages will show here.'}</p></div>`;
 }
 function vPro(){
+  const a=account,price=S.plan==='year'?'₹999':'₹199',until=a&&a.pro?new Date(a.renews*1000).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):'';
+  const trialing=a&&a.pro&&a.status==='trialing',canPay=a&&(a.pro||a.trial_used);
+  const note=!hasAccounts?'Prototype: Pro features and payments are not built yet, so tapping the button records your interest only.'
+    :payMode==='live'?'Payments are handled by Razorpay. A plan is one payment for the period and does not renew by itself.'
+    :payMode==='test'?'Razorpay test mode: no real money is taken.'
+    :payMode==='mock'?'Test server: no payment provider is connected, so paying here is a pretend payment and no money is taken.'
+    :'Payments are not connected on this server yet, so only the free trial is available.';
   view.innerHTML=`<div class="card"><span class="badge">THALI PRO</span><h2 style="font-size:20px;margin-top:10px">Snap your plate. Skip the typing.</h2>
-  <ul class="ticks"><li>Photo scan for home-cooked Indian meals</li><li>Restaurant & Swiggy/Zomato order logging</li><li>Weekly plan from a nutritionist-reviewed template</li><li>Family mode — one thali, everyone's portions</li></ul></div>
+  <ul class="ticks"><li>${PRO_SCANS} photo scans a day for home-cooked Indian meals</li><li>Restaurant & Swiggy/Zomato order logging (coming)</li><li>Weekly plan from a nutritionist-reviewed template (coming)</li><li>Family mode — one thali, everyone's portions (coming)</li></ul></div>
   <div class="plan ${S.plan==='year'?'on':''}" data-p="year"><div><b>Yearly</b> <span class="badge">SAVE 58%</span><div class="mut">₹999 a year · ₹83 a month</div></div><b>₹999</b></div>
-  <div class="plan ${S.plan==='month'?'on':''}" data-p="month"><div><b>Monthly</b><div class="mut">Cancel anytime</div></div><b>₹199</b></div>
-  ${account&&account.pro?`<div class="card tip"><b>You have Pro${account.status==='trialing'?' (free trial)':account.status==='cancelled'?' (cancelled)':''}</b><p class="mut">${account.scan_limit} photo scans a day until ${new Date(account.renews*1000).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}.</p></div>`:''}
-  ${account&&account.pro&&account.status==='cancelled'?'':`<button id="buy" ${account&&account.pro?'class="ghost"':''}>${account&&account.pro?'Cancel plan':'Start 7-day free trial'}</button>`}
-  <p class="mut" style="text-align:center;margin-top:10px">${hasAccounts?'Test mode: no payment provider is connected yet, so nothing is charged and the trial does not convert to a paid plan. Restaurant logging, weekly plans and family mode are not built yet.':'Prototype: Pro features and payments are not built yet, so tapping the button records your interest only.'}</p>`;
+  <div class="plan ${S.plan==='month'?'on':''}" data-p="month"><div><b>Monthly</b><div class="mut">30 days</div></div><b>₹199</b></div>
+  ${a&&a.pro?`<div class="card tip"><b>You have Pro${trialing?' (free trial)':a.status==='cancelled'?' (cancelled)':''}</b><p class="mut">${a.scan_limit} photo scans a day until ${until}.${a.status==='active'?' It does not renew by itself.':''}</p></div>`:''}
+  ${canPay?(payMode?`<button id="pay">${a.pro&&!trialing?'Add':'Pay'} ${price}${a.pro&&!trialing?(S.plan==='year'?' · 1 more year':' · 30 more days'):''}</button>`:''):'<button id="buy">Start 7-day free trial</button>'}
+  ${trialing?'<button class="link" id="cancel">Cancel trial</button>':''}
+  <p class="mut" style="text-align:center;margin-top:10px">${note}</p>`;
   view.querySelectorAll('.plan').forEach(e=>e.onclick=()=>{S.plan=e.dataset.p;save();render()});
-  if($('#buy'))$('#buy').onclick=async()=>{
-    if(!hasAccounts){S.proTaps++;save();return toast("Noted. You'll be first to know when Pro launches. Nothing was charged.")}
-    if(!account){toast('Create a free account first.');tab='me';return render()}
-    const cancelling=account.pro;
-    if(cancelling&&!confirm('Cancel your plan? Pro stays on until the current period ends.'))return;
-    try{account=(await api(cancelling?'cancel':'subscribe',{plan:'pro_'+S.plan})).user;render();toast(cancelling?'Plan cancelled. Pro stays on until the period ends.':'Your 7-day trial has started. Nothing was charged.')}
-    catch(e){toast(e.message)}
+  const ready=()=>{
+    if(!account){toast('Create a free account first.');tab='me';render();return false}
+    if(!account.verified){toast('Confirm your email first.');tab='me';render();return false}
+    return true;
   };
+  if($('#buy'))$('#buy').onclick=()=>{
+    if(!hasAccounts){S.proTaps++;save();return toast("Noted. You'll be first to know when Pro launches. Nothing was charged.")}
+    if(ready())act('subscribe',()=>({plan:'pro_'+S.plan}),'Your 7-day trial has started. Nothing was charged.')();
+  };
+  if($('#pay'))$('#pay').onclick=()=>{if(ready())pay()};
+  if($('#cancel'))$('#cancel').onclick=()=>{if(confirm('Cancel your trial? Pro stays on until it ends.'))act('cancel',()=>({}),'Trial cancelled. Pro stays on until it ends.')()};
 }
 function vMe(){
+  if(meSub==='settings'&&account)return vSettings();
   const T=targets(S.profile),p=S.profile;
   view.innerHTML=accountCard()+`<div class="card"><h2>Your goal</h2><div class="row"><span>Daily calories</span><b>${T.kcal} kcal</b></div><div class="row" style="margin-top:6px"><span>Daily protein</span><b>${T.protein} g</b></div>
   <p class="mut" style="margin-top:10px">${p.age} yrs · ${p.h} cm · ${p.w} kg</p><br><button class="ghost" id="edit">Update my details</button></div>
@@ -477,7 +568,7 @@ function vMe(){
   $('#edit').onclick=()=>{const old=S.profile;S.profile=null;$('#nav').hidden=true;onboarding(old)};
   $('#reset').onclick=()=>{if(confirm('Delete your profile and all logged meals? This cannot be undone.')){localStorage.removeItem(KEY);S={profile:null,days:{},proTaps:0,plan:'year'};pushState();render()}};
 }
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;pending=null;render()});
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;pending=null;meSub='';render()});
 render();
 </script>
 </body>
